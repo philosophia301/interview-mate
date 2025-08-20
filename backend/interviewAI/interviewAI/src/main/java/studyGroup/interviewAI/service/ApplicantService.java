@@ -1,6 +1,7 @@
 package studyGroup.interviewAI.service;
 
 import org.springframework.stereotype.Service;
+import studyGroup.interviewAI.dto.CalenderResponse;
 import studyGroup.interviewAI.entity.Applicant;
 import studyGroup.interviewAI.entity.ApplicationStatus;
 import studyGroup.interviewAI.entity.TechStack;
@@ -141,4 +142,13 @@ public class ApplicantService {
             throw new RuntimeException("지원자를 찾을 수 없습니다: " + id);
         }
     }
-} 
+
+    public List<CalenderResponse> findAllInterviewsInDay(int year, int month, int day) {
+        LocalDateTime startDate = LocalDateTime.of(year, month, day, 0, 0, 0);
+        LocalDateTime endDate = startDate.plusDays(1);
+
+        return applicantRepository.findByDateBetween(startDate, endDate).stream()
+                .map(applicant -> new CalenderResponse(applicant.getUsername(), applicant.getApplyAt()))
+                .collect(Collectors.toList());
+    }
+}

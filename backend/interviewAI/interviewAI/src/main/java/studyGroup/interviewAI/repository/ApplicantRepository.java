@@ -2,9 +2,11 @@ package studyGroup.interviewAI.repository;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import studyGroup.interviewAI.entity.Applicant;
 import studyGroup.interviewAI.entity.ApplicationStatus;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -42,4 +44,7 @@ public interface ApplicantRepository extends JpaRepository<Applicant, Long> {
     
     // 상태별 지원자 수 카운트
     long countByStatus(ApplicationStatus status);
+
+    @Query("SELECT e FROM Applicant e WHERE e.applyAt >= :startDate AND e.applyAt < :endDate")
+    List<Applicant> findByDateBetween(@Param("startDate") LocalDateTime startDate, @Param("endDate") LocalDateTime endDate);
 } 
