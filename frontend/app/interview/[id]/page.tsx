@@ -6,11 +6,17 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { API_CONFIG, getApiUrl } from "@/lib/config"
+import { API_CONFIG, getApiUrl, getLLMApiUrl, LLM_CONFIG } from "@/lib/config"
+import {
+  getTokenOrRefresh
+} from "@/lib/speech-client"
+
+// Microsoft Speech SDK 직접 import
 import { Clock, Mic, MicOff, Play, Square, User } from "lucide-react"
+import * as speechsdk from 'microsoft-cognitiveservices-speech-sdk'
 import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import useSWR from "swr"
 import useSWRMutation from "swr/mutation"
 
@@ -35,6 +41,7 @@ interface Message {
   content: string
   timestamp: string
   isTranscribing?: boolean
+  speakerId?: string
 }
 
 interface Question {
@@ -90,16 +97,18 @@ export default function LiveInterviewPage() {
   const [interviewDuration, setInterviewDuration] = useState(0)
   const [currentSpeaker, setCurrentSpeaker] = useState<"candidate" | "interviewer" | null>(null)
   const [currentTranscript, setCurrentTranscript] = useState("")
-  const [sessionId, setSessionId] = useState<string>("")
+
   const [nextSpeaker, setNextSpeaker] = useState<"candidate" | "interviewer">("interviewer")
-  const [isInitialConversation, setIsInitialConversation] = useState(true)
+
+  const [generatedQuestions, setGeneratedQuestions] = useState<Question[]>([])
   
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const intervalRef = useRef<NodeJS.Timeout | null>(null)
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
-  const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null)
+  const lastQuestionGenerationRef = useRef<number>(0)
 
-  const questions: Question[] = [
+  const recognizerRef = useRef<speechsdk.ConversationTranscriber | null>(null)
+
+  const questions: Question[] = useMemo(() => [
     {
       id: "1",
       category: "React",
@@ -136,9 +145,67 @@ export default function LiveInterviewPage() {
       difficulty: "보통",
       question: "관계형 데이터베이스에서 인덱스의 역할과 종류, 그리고 언제 사용해야 하는지 설명해주세요.",
     },
-  ]
+  ], [])
 
-  const filteredQuestions = questions.filter((q) => {
+  // 생성된 질문이 있으면 그것만 사용, 없으면 기본 질문 사용
+  const allQuestions = generatedQuestions.length > 0 ? generatedQuestions : questions
+
+  // 질문 생성 함수
+  const generateQuestionsFromConversation = useCallback(async () => {
+    try {
+      // 메시지가 없거나 너무 적으면 질문 생성하지 않음
+      if (messages.length < 2) {
+        console.log('메시지가 너무 적어서 질문 생성하지 않음:', messages.length)
+        return
+      }
+
+      // 최근 5초 이내에 질문을 생성했다면 건너뛰기 (무한 호출 방지)
+      const now = Date.now()
+      if (now - lastQuestionGenerationRef.current < 5000) {
+        console.log('최근에 질문을 생성했으므로 건너뛰기')
+        return
+      }
+      lastQuestionGenerationRef.current = now
+
+      // 최근 10개 메시지 가져오기
+      const recentMessages = messages.slice(-10).map(msg => ({
+        role: msg.sender === "interviewer" ? "assistant" : "user",
+        content: msg.content
+      }))
+
+      console.log('질문 생성 요청, 메시지 개수:', messages.length, '전송할 메시지:', recentMessages)
+
+      const response = await fetch(getLLMApiUrl(LLM_CONFIG.ENDPOINTS.GENERATE_QUESTIONS), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          messages: recentMessages,  // 지금까지 대화 목록 10개
+          questions: questions  // 기본 질문만 사용
+        })
+      })
+
+      if (!response.ok) {
+        throw new Error(`질문 생성 실패: ${response.status}`)
+      }
+
+      const data = await response.json()
+      console.log('받은 응답 데이터:', data)
+      
+      if (data.questions && Array.isArray(data.questions)) {
+        // 서버에서 반환된 질문들로 완전히 교체
+        setGeneratedQuestions(data.questions)
+      } else {
+        console.warn('응답에서 questions 배열을 찾을 수 없음:', data)
+        setGeneratedQuestions([])
+      }
+    } catch (error) {
+      console.error('질문 생성 중 오류 발생:', error)
+    }
+  }, [messages, questions])
+  
+  const filteredQuestions = allQuestions.filter((q) => {
     const difficultyMatch = selectedDifficulty === "all" || q.difficulty === selectedDifficulty
     const topicMatch = selectedTopic === "all" || q.category.toLowerCase().includes(selectedTopic.toLowerCase())
     return difficultyMatch && topicMatch
@@ -148,10 +215,25 @@ export default function LiveInterviewPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })
   }, [messages])
 
+  // 메시지가 추가될 때마다 질문 생성
   useEffect(() => {
-    // Generate session ID on component mount
-    setSessionId(Date.now().toString())
-  }, [])
+    if (messages.length >= 2 && isInterviewStarted) {
+      console.log('메시지 변경 감지, 질문 생성 시작. 메시지 개수:', messages.length)
+      generateQuestionsFromConversation()
+    }
+  }, [messages, isInterviewStarted, generateQuestionsFromConversation])
+
+  // 화자 ID를 speaker로 매핑하는 함수
+  const getSpeakerFromId = (speakerId: string): "candidate" | "interviewer" => {
+    // 화자 ID가 "Guest-0" 또는 첫 번째 화자인 경우 면접관으로 가정
+    // 그 외의 경우 지원자로 가정
+    if (speakerId === "Guest-1" || speakerId === "1") {
+      return "interviewer"
+    }
+    return "candidate"
+  }
+
+
 
   // 지원자 상태에 따른 리다이렉트 (현재 세션에서 시작한 면접은 제외)
   useEffect(() => {
@@ -186,173 +268,187 @@ export default function LiveInterviewPage() {
 
   const startRecording = async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      const mediaRecorder = new MediaRecorder(stream, {
-        mimeType: 'audio/webm;codecs=opus'
-      })
-      mediaRecorderRef.current = mediaRecorder
-
-      // Send recording start signal to server
-      await fetch('/api/speech/stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'start', sessionId })
-      })
-
-      mediaRecorder.ondataavailable = async (event) => {
-        if (event.data.size > 0) {
-          const reader = new FileReader()
-          reader.onload = async () => {
-            const base64Audio = (reader.result as string).split(',')[1]
-            
-            try {
-              const response = await fetch('/api/speech/stream', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                  action: 'audio', 
-                  sessionId, 
-                  audioData: base64Audio 
-                })
-              })
-              
-              const data = await response.json()
-              if (data.result && data.result.transcript) {
-                setCurrentTranscript(data.result.transcript)
-                
-                // Add as message if final result
-                if (data.result.isFinal) {
-                  addTranscriptAsMessage(data.result.transcript)
-                  setCurrentTranscript("")
-                }
-              }
-            } catch (error) {
-              console.error('Audio processing error:', error)
-            }
-          }
-          reader.readAsDataURL(event.data)
-        }
-      }
-
-      mediaRecorder.start(1000) // Generate data chunks every 1 second
+      setCurrentTranscript('서버 연결 중...')
+      await sttFromMic()
       setIsRecording(true)
       setCurrentSpeaker(nextSpeaker)
-
-      // Start result polling
-      startPolling()
-
-      // 초기 대화 시뮬레이션 시작
-      if (isInitialConversation) {
-        startInitialConversation()
-      }
-
     } catch (error) {
       console.error('Error starting recording:', error)
-      alert('마이크 접근 권한이 필요합니다.')
-    }
-  }
-
-  const stopRecording = async () => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop()
-      mediaRecorderRef.current.stream.getTracks().forEach(track => track.stop())
-      mediaRecorderRef.current = null
-      setIsRecording(false)
-      setCurrentSpeaker(null)
-
-      // Send recording stop signal to server
-      await fetch('/api/speech/stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'stop', sessionId })
-      })
-
-      // Stop polling
-      if (pollingIntervalRef.current) {
-        clearInterval(pollingIntervalRef.current)
-        pollingIntervalRef.current = null
-      }
-
-      // Add current transcript as message if exists
-      if (currentTranscript.trim()) {
-        addTranscriptAsMessage(currentTranscript)
-        setCurrentTranscript("")
+      setCurrentTranscript('')
+      
+      if (error instanceof Error) {
+        if (error.name === 'NotAllowedError') {
+          alert('마이크 접근 권한이 거부되었습니다. 브라우저 설정에서 마이크 권한을 허용해주세요.')
+        } else if (error.name === 'NotFoundError') {
+          alert('마이크를 찾을 수 없습니다. 마이크가 연결되어 있는지 확인해주세요.')
+        } else {
+          alert('음성 녹음을 시작할 수 없습니다. 다시 시도해주세요.')
+        }
+      } else {
+        alert('마이크 접근 권한이 필요합니다.')
       }
     }
   }
 
-  const startPolling = () => {
-    pollingIntervalRef.current = setInterval(async () => {
+  // 화자 분리 기능이 포함된 음성인식 함수
+  async function sttFromMic() {
+    return new Promise<void>(async (resolve, reject) => {
       try {
-        const response = await fetch(`/api/speech/stream?sessionId=${sessionId}`)
-        const data = await response.json()
+        // 1. 서버 연결 및 토큰 획득
+        console.log('🔄 서버 연결 시작...')
+        setCurrentTranscript('서버에 연결 중...')
         
-        if (data.result && data.result.transcript) {
-          setCurrentTranscript(data.result.transcript)
-          
-          if (data.result.isFinal) {
-            addTranscriptAsMessage(data.result.transcript)
-            setCurrentTranscript("")
+        const tokenObj = await getTokenOrRefresh()
+        const speechConfig = speechsdk.SpeechConfig.fromAuthorizationToken(tokenObj.authToken, tokenObj.region)
+        speechConfig.speechRecognitionLanguage = 'ko-KR'
+        
+        console.log('✅ 서버 연결 완료, 마이크 설정 중...')
+        setCurrentTranscript('마이크 설정 중...')
+        
+        // 2. 마이크 설정
+        const audioConfig = speechsdk.AudioConfig.fromDefaultMicrophoneInput()
+        
+        // 3. ConversationTranscriber 생성
+        const conversationTranscriber = new speechsdk.ConversationTranscriber(speechConfig, audioConfig)
+        recognizerRef.current = conversationTranscriber
+
+        // 세션 시작 이벤트 - 실제 연결 완료 시점
+        conversationTranscriber.sessionStarted = (sender, e) => {
+          console.log('🎤 ConversationTranscriber 세션 시작')
+          console.log('SessionId:', e.sessionId)
+          setCurrentTranscript('마이크에 대고 말씀해주세요...')
+          resolve() // 여기서 Promise 완료
+        }
+
+        // 세션 종료
+        conversationTranscriber.sessionStopped = (sender, e) => {
+          console.log('🛑 ConversationTranscriber 세션 종료')
+          console.log('SessionId:', e.sessionId)
+          setCurrentTranscript('')
+        }
+
+        // 실시간 중간 결과 처리 (화자 ID 포함) - 출력 안함
+        conversationTranscriber.transcribing = (sender, e) => {
+          console.log(`🔄 TRANSCRIBING: Text=${e.result.text} Speaker=${e.result.speakerId}`)
+          // 중간 결과는 UI에 표시하지 않음
+        }
+
+        // 최종 결과 처리 (화자 ID 포함)
+        conversationTranscriber.transcribed = (sender, e) => {
+          if (e.result.reason === speechsdk.ResultReason.RecognizedSpeech) {
+            console.log(`✅ TRANSCRIBED: Text=${e.result.text} Speaker=${e.result.speakerId}`)
+            // 화자 ID를 기반으로 speaker 결정
+            const speaker = getSpeakerFromId(e.result.speakerId)
+            addTranscriptAsMessage(e.result.text, speaker, e.result.speakerId)
+          } else {
+            console.log('ERROR: Speech was cancelled or could not be recognized.')
           }
         }
+
+        // 에러 처리
+        conversationTranscriber.canceled = (sender, e) => {
+          console.error('❌ ConversationTranscriber 취소:', e.errorDetails)
+          setCurrentTranscript('')
+          reject(new Error(`음성 인식 오류: ${e.errorDetails}`))
+        }
+
+        // 4. 연속 인식 시작
+        console.log('🔄 음성 인식 시작...')
+        conversationTranscriber.startTranscribingAsync(
+          () => {
+            console.log('🎤 화자 분리 연속 음성 인식 시작됨')
+            // sessionStarted에서 resolve하므로 여기서는 하지 않음
+          },
+          (err: string) => {
+            console.error('음성 인식 시작 실패:', err)
+            setCurrentTranscript('')
+            reject(new Error(`음성 인식을 시작할 수 없습니다: ${err}`))
+          }
+        )
       } catch (error) {
-        console.error('Polling error:', error)
+        console.error('sttFromMic 오류:', error)
+        setCurrentTranscript('')
+        reject(error)
       }
-    }, 500) // Poll every 0.5 seconds
-  }
-
-  const startInitialConversation = () => {
-    const conversations = [
-      { speaker: "interviewer", content: "먼저 간단한 자기소개를 부탁드립니다.", delay: 2000 },
-      { speaker: "candidate", content: "안녕하세요. 저는 3년간 프론트엔드 개발을 해온 개발자입니다.", delay: 6000 },
-      { speaker: "interviewer", content: "네, 좋습니다. 주로 어떤 기술 스택을 사용해서 개발하셨나요?", delay: 10000 },
-      { speaker: "candidate", content: "주로 React와 TypeScript를 사용해서 개발했고, 상태관리는 Redux와 Zustand를 경험했습니다.", delay: 14500 },
-      { speaker: "interviewer", content: "그렇군요. 그럼 가장 기억에 남는 프로젝트가 있다면 소개해 주실 수 있나요?", delay: 20000 },
-      { speaker: "candidate", content: "E-commerce 플랫폼을 개발했는데, 특히 성능 최적화에 집중했습니다. 코드 스플리팅과 이미지 최적화로 로딩 시간을 50% 단축시켰습니다.", delay: 26000 },
-      { speaker: "interviewer", content: "인상적이네요. 그 과정에서 어려웠던 점은 무엇이었나요?", delay: 30000 },
-      { speaker: "candidate", content: "초기에는 번들 사이즈가 너무 커서 로딩이 오래 걸렸는데, 분석 도구를 활용해서 불필요한 라이브러리를 제거하고 lazy loading을 적용했습니다.", delay: 35000 },
-      { speaker: "interviewer", content: "문제 해결 능력이 뛰어나시네요. 그럼 이제 본격적인 기술 면접을 시작해보겠습니다.", delay: 40000 },
-      { speaker: "candidate", content: "네, 준비되었습니다.", delay: 44000 }
-    ]
-
-    conversations.forEach((conv, index) => {
-      setTimeout(() => {
-        const message: Message = {
-          id: (Date.now() + index).toString(),
-          sender: conv.speaker as "interviewer" | "candidate",
-          content: conv.content,
-          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        }
-        setMessages((prev) => [...prev, message])
-        setCurrentSpeaker(conv.speaker as "interviewer" | "candidate")
-        
-        // 다음 화자 설정
-        const nextSpeakerValue = conv.speaker === "interviewer" ? "candidate" : "interviewer"
-        setNextSpeaker(nextSpeakerValue)
-        
-        // 마지막 대화가 끝나면 초기 대화 종료
-        if (index === conversations.length - 1) {
-          setTimeout(() => {
-            setIsInitialConversation(false)
-          }, 2000)
-        }
-      }, conv.delay)
     })
   }
 
-  const addTranscriptAsMessage = (transcript: string) => {
+
+
+  const stopRecording = async () => {
+    if (isRecording && recognizerRef.current) {
+      try {
+        recognizerRef.current.stopTranscribingAsync(
+          () => {
+            console.log('🛑 화자 분리 음성 인식 중지')
+          },
+          (err: string) => {
+            console.error('음성 인식 중지 실패:', err)
+          }
+        )
+        recognizerRef.current.close()
+        recognizerRef.current = null
+      } catch (error) {
+        console.error('Error stopping recording:', error)
+      } finally {
+        setIsRecording(false)
+        setCurrentSpeaker(null)
+        
+        // Add current transcript as message if exists
+        if (currentTranscript.trim() && !currentTranscript.includes('마이크에 대고') && !currentTranscript.includes('인식할 수 없습니다')) {
+          addTranscriptAsMessage(currentTranscript)
+          setCurrentTranscript("")
+        }
+      }
+    }
+  }
+
+
+
+
+  const addTranscriptAsMessage = async (transcript: string, speaker?: "candidate" | "interviewer", speakerId?: string) => {
     if (transcript.trim()) {
+      const currentSpeakerValue = speaker || nextSpeaker
+      
       const message: Message = {
         id: Date.now().toString(),
-        sender: nextSpeaker,
+        sender: currentSpeakerValue,
         content: transcript,
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        speakerId: speakerId
       }
+      
+      // 먼저 UI에 메시지 추가
       setMessages((prev) => [...prev, message])
-      setCurrentSpeaker(nextSpeaker)
+      setCurrentSpeaker(currentSpeakerValue)
+      
+      // API 호출
+      try {
+        const response = await fetch(getApiUrl(API_CONFIG.ENDPOINTS.CONVERSATION), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            content: transcript,
+            isManager: currentSpeakerValue === "interviewer",
+            applicant: {
+              id: parseInt(candidateId)
+            }
+          })
+        })
+
+        if (!response.ok) {
+          throw new Error(`메시지 저장 실패: ${response.status}`)
+        }
+      } catch (error) {
+        console.error('메시지 저장 중 오류 발생:', error)
+      }
       
       // 다음 화자 설정 (번갈아가며)
-      setNextSpeaker(nextSpeaker === "candidate" ? "interviewer" : "candidate")
+      if (!speaker) {
+        setNextSpeaker(nextSpeaker === "candidate" ? "interviewer" : "candidate")
+      }
     }
   }
 
@@ -368,7 +464,6 @@ export default function LiveInterviewPage() {
       
       // 화자 상태 초기화
       setNextSpeaker("interviewer")
-      setIsInitialConversation(true)
     } catch (error) {
       console.error('면접 시작 중 오류 발생:', error)
       alert('면접을 시작할 수 없습니다. 다시 시도해주세요.')
@@ -400,16 +495,6 @@ export default function LiveInterviewPage() {
     } else {
       startRecording()
     }
-  }
-
-  const addQuestionToChat = (question: string) => {
-    const message: Message = {
-      id: Date.now().toString(),
-      sender: "interviewer",
-      content: question,
-      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-    }
-    setMessages((prev) => [...prev, message])
   }
 
   const formatDuration = (seconds: number) => {
@@ -469,6 +554,11 @@ export default function LiveInterviewPage() {
 
   return (
     <div className="h-screen bg-slate-50 flex flex-col">
+      {/* Microsoft Speech SDK 표시 */}
+      <div className="bg-green-100 border-b border-green-200 p-2 text-center">
+        <p className="text-green-800 text-sm font-medium">🚀 Microsoft Speech SDK - 실시간 브라우저 음성 인식 + 화자 분리</p>
+      </div>
+      
       <div className="flex h-full">
         {/* Main Interview Area */}
         <div className="flex-1 flex flex-col">
@@ -544,7 +634,7 @@ export default function LiveInterviewPage() {
               <div className="flex items-center justify-end gap-4">
                 <Alert className="border-blue-200 bg-blue-50 p-2 w-auto">
                   <AlertDescription className="text-blue-700 text-sm">
-                    🎤 실시간 음성 인식이 활성화되었습니다. 모든 대화가 자동으로 텍스트로 변환됩니다.
+                    🎤 Microsoft Speech SDK 실시간 음성 인식 + 화자 분리가 활성화되었습니다. 모든 대화가 자동으로 텍스트로 변환되고 화자를 구분합니다.
                   </AlertDescription>
                 </Alert>
                 
@@ -574,10 +664,10 @@ export default function LiveInterviewPage() {
                 </div>
                 <h3 className="text-lg font-medium text-slate-800 mb-2">면접 시작 준비 완료</h3>
                 <p className="text-slate-600 mb-4">
-                  &ldquo;면접 시작&rdquo;을 클릭하여 실시간 음성 인식을 시작하세요
+                  &ldquo;면접 시작&rdquo;을 클릭하여 Microsoft Speech SDK 실시간 음성 인식 + 화자 분리를 시작하세요
                 </p>
                 <p className="text-sm text-slate-500">
-                  시스템이 자동으로 발화자를 구분하고 대화를 텍스트로 변환합니다
+                  브라우저에서 직접 음성을 인식하여 실시간으로 대화를 텍스트로 변환하고 화자를 자동으로 구분합니다
                 </p>
               </div>
             ) : (
@@ -601,13 +691,26 @@ export default function LiveInterviewPage() {
                       } ${message.isTranscribing ? "animate-pulse" : ""}`}
                     >
                       <p className="text-sm">{message.content}</p>
-                      <p
-                        className={`text-xs mt-1 ${
-                          message.sender === "candidate" ? "text-slate-500" : "text-blue-100"
-                        }`}
-                      >
-                        {message.timestamp}
-                      </p>
+                      <div className="flex items-center justify-between mt-1">
+                        <p
+                          className={`text-xs ${
+                            message.sender === "candidate" ? "text-slate-500" : "text-blue-100"
+                          }`}
+                        >
+                          {message.timestamp}
+                        </p>
+                        {message.speakerId && (
+                          <span
+                            className={`text-xs px-2 py-1 rounded-full ${
+                              message.sender === "candidate" 
+                                ? "bg-slate-100 text-slate-600" 
+                                : "bg-blue-500 text-blue-100"
+                            }`}
+                          >
+                            👤 {message.sender === "candidate" ? candidate?.username : "면접관"}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {message.sender === "interviewer" && (
@@ -620,31 +723,23 @@ export default function LiveInterviewPage() {
                   </div>
                 ))}
                 
-                {/* Display current transcript */}
-                {currentTranscript && (
-                  <div className={`flex gap-3 ${nextSpeaker === "candidate" ? "justify-start" : "justify-end"}`}>
-                    {nextSpeaker === "candidate" && (
-                      <Avatar className="w-8 h-8">
-                        <AvatarFallback className="bg-slate-100 text-slate-600">
-                          <User className="h-4 w-4" />
-                        </AvatarFallback>
-                      </Avatar>
-                    )}
-                    <div className={`max-w-md rounded-lg p-3 opacity-70 ${
-                      nextSpeaker === "candidate" 
-                        ? "bg-slate-200 border border-slate-300" 
-                        : "bg-blue-200 border border-blue-300"
-                    }`}>
-                      <p className="text-sm">{currentTranscript}</p>
-                      <p className="text-xs mt-1 text-slate-500">변환 중...</p>
+                {/* 연결 상태 및 준비 상태 표시 */}
+                {currentTranscript && currentTranscript.includes('연결') && (
+                  <div className="flex justify-center">
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-center gap-3">
+                      <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-blue-600"></div>
+                      <p className="text-blue-700 text-sm font-medium">{currentTranscript}</p>
                     </div>
-                    {nextSpeaker === "interviewer" && (
-                      <Avatar className="w-8 h-8">
-                        <AvatarFallback className="bg-blue-100 text-blue-600">
-                          <User className="h-4 w-4" />
-                        </AvatarFallback>
-                      </Avatar>
-                    )}
+                  </div>
+                )}
+                
+                {/* 마이크 준비 상태 표시 */}
+                {currentTranscript && currentTranscript.includes('마이크에 대고') && (
+                  <div className="flex justify-center">
+                    <div className="bg-green-50 border border-green-200 rounded-lg p-4 flex items-center gap-3">
+                      <div className="w-3 h-3 bg-green-500 rounded-full animate-pulse"></div>
+                      <p className="text-green-700 text-sm font-medium">{currentTranscript}</p>
+                    </div>
                   </div>
                 )}
                 
@@ -693,6 +788,14 @@ export default function LiveInterviewPage() {
                   </CardHeader>
                   <CardContent className="space-y-3">
                     <p className="text-sm text-slate-700">{question.question}</p>
+                    <Button 
+                      size="sm" 
+                      variant="outline" 
+                      onClick={() => addTranscriptAsMessage(question.question, "interviewer")}
+                      className="w-full"
+                    >
+                      질문 추가
+                    </Button>
                   </CardContent>
                 </Card>
               ))}
@@ -703,3 +806,4 @@ export default function LiveInterviewPage() {
     </div>
   )
 }
+

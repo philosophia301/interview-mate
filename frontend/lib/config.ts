@@ -9,9 +9,21 @@ export const API_CONFIG = {
     REGISTER: '/api/applicants/register',
     APPLICANTS: '/api/applicants',
     UPDATE_STATUS: '/api/applicants/{id}/status',
+    CONVERSATION: '/api/conversations',
+  }
+} as const
+
+export const LLM_CONFIG = {
+  BASE_URL: process.env.NEXT_PUBLIC_LLM_BASE_URL || 'http://localhost:8000',
+  ENDPOINTS: {
+    GENERATE_QUESTIONS: '/generate',
   }
 } as const
 
 export const getApiUrl = (endpoint: string) => {
   return `${API_CONFIG.BASE_URL}${endpoint}`
+}
+
+export const getLLMApiUrl = (endpoint: string) => {
+  return `${LLM_CONFIG.BASE_URL}${endpoint}`
 } 

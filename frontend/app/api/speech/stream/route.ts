@@ -1,20 +1,18 @@
-import speech from '@google-cloud/speech'
+import { getDefaultProviderConfig, SpeechConfig, SpeechProviderFactory } from '@/lib/speech-providers'
 import { NextRequest, NextResponse } from 'next/server'
 
-const client = new speech.SpeechClient()
+// Provider 인스턴스 생성
+const { type, config } = getDefaultProviderConfig()
+const speechProvider = SpeechProviderFactory.createProvider(type, config)
 
-// 전역 스트림 관리
-interface StreamData {
-  stream: ReturnType<typeof client.streamingRecognize>
-  lastResult: {
-    transcript: string
-    isFinal: boolean
-    timestamp: number
-  } | null
-  audioBuffer: Buffer[]
+// 기본 음성 인식 설정
+const defaultSpeechConfig: SpeechConfig = {
+  languageCode: 'ko-KR',
+  sampleRateHertz: 48000,
+  encoding: 'WEBM_OPUS',
+  enableAutomaticPunctuation: true,
+  model: 'latest_long'
 }
-
-const activeStreams = new Map<string, StreamData>()
 
 export async function POST(request: NextRequest) {
   try {
@@ -35,61 +33,19 @@ export async function POST(request: NextRequest) {
   }
 }
 
-function startRecognition(sessionId: string) {
-  const config = {
-    encoding: 'WEBM_OPUS' as const,
-    sampleRateHertz: 48000,
-    languageCode: 'ko-KR',
-    enableAutomaticPunctuation: true,
-    model: 'latest_long',
+async function startRecognition(sessionId: string) {
+  try {
+    await speechProvider.startRecognition(sessionId, defaultSpeechConfig)
+    return NextResponse.json({ status: 'started', sessionId })
+  } catch (error) {
+    console.error('Failed to start speech recognition:', error)
+    return NextResponse.json({ error: 'Failed to start recognition' }, { status: 500 })
   }
-
-  const request = {
-    config,
-    interimResults: true,
-  }
-
-  const recognizeStream = client
-    .streamingRecognize(request)
-    .on('error', (err) => {
-      console.error('Speech API Error:', err)
-      activeStreams.delete(sessionId)
-    })
-    .on('data', (data) => {
-      // 스트림 데이터를 저장하여 클라이언트가 polling으로 가져갈 수 있도록 함
-      const streamData = activeStreams.get(sessionId)
-      if (streamData) {
-        streamData.lastResult = {
-          transcript: data.results[0]?.alternatives[0]?.transcript || '',
-          isFinal: data.results[0]?.isFinal || false,
-          timestamp: Date.now()
-        }
-      }
-    })
-
-  activeStreams.set(sessionId, {
-    stream: recognizeStream,
-    lastResult: null,
-    audioBuffer: []
-  })
-
-  return NextResponse.json({ status: 'started', sessionId })
 }
 
-function processAudio(sessionId: string, audioData: string) {
-  const streamData = activeStreams.get(sessionId)
-  if (!streamData || !streamData.stream) {
-    return NextResponse.json({ error: 'No active stream' }, { status: 400 })
-  }
-
+async function processAudio(sessionId: string, audioData: string) {
   try {
-    const audioBuffer = Buffer.from(audioData, 'base64')
-    streamData.stream.write(audioBuffer)
-    
-    // 최신 결과 반환
-    const result = streamData.lastResult
-    streamData.lastResult = null // 읽은 후 초기화
-    
+    const result = await speechProvider.processAudio(sessionId, audioData)
     return NextResponse.json({ 
       status: 'processing',
       result: result
@@ -100,34 +56,12 @@ function processAudio(sessionId: string, audioData: string) {
   }
 }
 
-function stopRecognition(sessionId: string) {
-  const streamData = activeStreams.get(sessionId)
-  if (streamData && streamData.stream) {
-    streamData.stream.end()
-    activeStreams.delete(sessionId)
+async function stopRecognition(sessionId: string) {
+  try {
+    await speechProvider.stopRecognition(sessionId)
+    return NextResponse.json({ status: 'stopped' })
+  } catch (error) {
+    console.error('Failed to stop speech recognition:', error)
+    return NextResponse.json({ error: 'Failed to stop recognition' }, { status: 500 })
   }
-
-  return NextResponse.json({ status: 'stopped' })
-}
-
-// GET 요청으로 최신 결과 polling
-export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url)
-  const sessionId = searchParams.get('sessionId')
-
-  if (!sessionId) {
-    return NextResponse.json({ error: 'sessionId required' }, { status: 400 })
-  }
-
-  const streamData = activeStreams.get(sessionId)
-  if (!streamData) {
-    return NextResponse.json({ error: 'No active stream' }, { status: 404 })
-  }
-
-  const result = streamData.lastResult
-  streamData.lastResult = null // 읽은 후 초기화
-
-  return NextResponse.json({ 
-    result: result
-  })
 } 
