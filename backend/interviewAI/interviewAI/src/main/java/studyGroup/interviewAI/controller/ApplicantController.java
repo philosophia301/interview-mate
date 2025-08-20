@@ -1,8 +1,10 @@
 package studyGroup.interviewAI.controller;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import studyGroup.interviewAI.dto.CalenderResponse;
 import studyGroup.interviewAI.entity.Applicant;
 import studyGroup.interviewAI.entity.ApplicationStatus;
 import studyGroup.interviewAI.entity.TechStack;
@@ -20,14 +22,12 @@ import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/applicants")
+@RequiredArgsConstructor
 public class ApplicantController {
+
     private final ApplicantService applicantService;
     private final FileUploadService fileUploadService;
 
-    public ApplicantController(ApplicantService applicantService, FileUploadService fileUploadService) {
-        this.applicantService = applicantService;
-        this.fileUploadService = fileUploadService;
-    }
 
     @GetMapping
     public List<Map<String, Object>> getAllApplicants() {
@@ -220,4 +220,10 @@ public class ApplicantController {
             return ResponseEntity.internalServerError().body("파일 업로드 중 오류가 발생했습니다: " + e.getMessage());
         }
     }
+
+    @GetMapping("/{year}/{month}/{day}")
+    public List<CalenderResponse> findAllInterviewsInDay(@PathVariable int year, @PathVariable int month, @PathVariable int day) {
+        return applicantService.findAllInterviewsInDay(year, month, day);
+    }
+
 } 
