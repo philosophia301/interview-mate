@@ -78,31 +78,31 @@ public class InterviewController {
         return response;
     }
 
-    // 인터뷰에 대화 추가
-    @PostMapping("/{interviewId}/conversations")
-    public Map<String, Object> addConversation(@PathVariable Long interviewId, @RequestBody Map<String, Object> requestData) {
+    // 지원자에게 대화 추가
+    @PostMapping("/applicants/{applicantId}/conversations")
+    public Map<String, Object> addConversation(@PathVariable Long applicantId, @RequestBody Map<String, Object> requestData) {
         String content = (String) requestData.get("content");
         Boolean isManager = (Boolean) requestData.get("isManager");
-        Conversation conversation = interviewService.addConversation(interviewId, content, isManager);
+        Conversation conversation = interviewService.addConversation(applicantId, content, isManager);
         
-        // 순환 참조 방지를 위한 커스텀 응답
         Map<String, Object> response = new HashMap<>();
         response.put("id", conversation.getId());
         response.put("content", conversation.getContent());
         response.put("isManager", conversation.getIsManager());
-        response.put("interviewId", conversation.getInterview().getId());
+        response.put("applicantId", conversation.getApplicant().getId());
         return response;
     }
 
-    // 특정 면접의 대화 조회
-    @GetMapping("/{interviewId}/conversations")
-    public List<Map<String, Object>> getInterviewConversations(@PathVariable Long interviewId) {
-        List<Conversation> conversations = interviewService.findConversationsByInterviewId(interviewId);
+    // 특정 지원자의 대화 조회
+    @GetMapping("/applicants/{applicantId}/conversations")
+    public List<Map<String, Object>> getApplicantConversations(@PathVariable Long applicantId) {
+        List<Conversation> conversations = interviewService.findConversationsByApplicantId(applicantId);
         return conversations.stream().map(conv -> {
             Map<String, Object> response = new HashMap<>();
             response.put("id", conv.getId());
             response.put("content", conv.getContent());
             response.put("isManager", conv.getIsManager());
+            response.put("applicantId", conv.getApplicant().getId());
             return response;
         }).collect(java.util.stream.Collectors.toList());
     }

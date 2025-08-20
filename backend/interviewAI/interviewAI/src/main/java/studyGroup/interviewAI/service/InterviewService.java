@@ -67,9 +67,9 @@ public class InterviewService {
         throw new RuntimeException("Interview not found with id: " + interviewId);
     }
 
-    // 특정 면접의 대화 조회
-    public List<Conversation> findConversationsByInterviewId(Long interviewId) {
-        return conversationRepository.findByInterviewIdOrderById(interviewId);
+    // 특정 지원자의 대화 조회
+    public List<Conversation> findConversationsByApplicantId(Long applicantId) {
+        return conversationRepository.findByApplicantIdOrderById(applicantId);
     }
 
     // 특정 지원자의 면접 조회
@@ -107,17 +107,17 @@ public class InterviewService {
         return interviewRepository.save(interview);
     }
 
-    // 인터뷰에 대화 추가
-    public Conversation addConversation(Long interviewId, String content, Boolean isManager) {
-        // 인터뷰 존재 확인
-        Optional<Interview> interviewOpt = interviewRepository.findById(interviewId);
-        if (interviewOpt.isEmpty()) {
-            throw new RuntimeException("Interview not found with id: " + interviewId);
+    // 지원자에게 대화 추가
+    public Conversation addConversation(Long applicantId, String content, Boolean isManager) {
+        // 지원자 존재 확인
+        Optional<Applicant> applicantOpt = applicantRepository.findById(applicantId);
+        if (applicantOpt.isEmpty()) {
+            throw new RuntimeException("Applicant not found with id: " + applicantId);
         }
 
         // 새 대화 생성
         Conversation conversation = new Conversation();
-        conversation.setInterview(interviewOpt.get());
+        conversation.setApplicant(applicantOpt.get());
         conversation.setContent(content);
         conversation.setIsManager(isManager != null ? isManager : false);
 

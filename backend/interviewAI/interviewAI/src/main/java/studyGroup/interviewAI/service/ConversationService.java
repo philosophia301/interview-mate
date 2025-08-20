@@ -31,8 +31,8 @@ public class ConversationService {
         conversationRepository.deleteById(id);
     }
 
-    // 특정 면접의 대화 조회
-    public List<Conversation> findByInterviewId(Long interviewId) {
-        return conversationRepository.findByInterviewIdOrderById(interviewId);
+    // 특정 지원자의 대화 조회
+    public List<Conversation> findByApplicantId(Long applicantId) {
+        return conversationRepository.findByApplicantIdOrderById(applicantId);
     }
 } 

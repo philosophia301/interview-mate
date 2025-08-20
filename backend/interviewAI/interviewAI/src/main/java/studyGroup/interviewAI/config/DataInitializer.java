@@ -9,12 +9,16 @@ import studyGroup.interviewAI.entity.Manager;
 import studyGroup.interviewAI.entity.Applicant;
 import studyGroup.interviewAI.entity.ApplicantTech;
 import studyGroup.interviewAI.entity.ApplicationStatus;
+import studyGroup.interviewAI.entity.Interview;
+import studyGroup.interviewAI.entity.Conversation;
 import studyGroup.interviewAI.service.ExperienceService;
 import studyGroup.interviewAI.service.PositionService;
 import studyGroup.interviewAI.service.TechStackService;
 import studyGroup.interviewAI.service.ManagerService;
 import studyGroup.interviewAI.service.ApplicantService;
 import studyGroup.interviewAI.service.ApplicantTechService;
+import studyGroup.interviewAI.service.InterviewService;
+import studyGroup.interviewAI.service.ConversationService;
 
 import java.util.List;
 import java.util.ArrayList;
@@ -28,14 +32,18 @@ public class DataInitializer {
     private final ManagerService managerService;
     private final ApplicantService applicantService;
     private final ApplicantTechService applicantTechService;
+    private final InterviewService interviewService;
+    private final ConversationService conversationService;
 
-    public DataInitializer(TechStackService techStackService, ExperienceService experienceService, PositionService positionService, ManagerService managerService, ApplicantService applicantService, ApplicantTechService applicantTechService) {
+    public DataInitializer(TechStackService techStackService, ExperienceService experienceService, PositionService positionService, ManagerService managerService, ApplicantService applicantService, ApplicantTechService applicantTechService, InterviewService interviewService, ConversationService conversationService) {
         this.techStackService = techStackService;
         this.experienceService = experienceService;
         this.positionService = positionService;
         this.managerService = managerService;
         this.applicantService = applicantService;
         this.applicantTechService = applicantTechService;
+        this.interviewService = interviewService;
+        this.conversationService = conversationService;
     }
 
     @PostConstruct
@@ -45,6 +53,7 @@ public class DataInitializer {
         initExperiences();
         initPositions();
         initTestApplicants();
+        initTestInterviews();
     }
 
     private void initTechStacks() {
@@ -164,8 +173,11 @@ public class DataInitializer {
         createTestApplicant("김백엔드", "backend@example.com", "서울", 2L, 2L, new Long[]{1L, 2L, 3L, 4L});
         createTestApplicant("이프론트", "frontend@example.com", "부산", 1L, 1L, new Long[]{5L, 6L, 7L, 8L});
         createTestApplicant("박풀스택", "fullstack@example.com", "대구", 3L, 3L, new Long[]{1L, 2L, 5L, 6L, 9L});
+        createTestApplicant("최모바일", "mobile@example.com", "인천", 4L, 2L, new Long[]{6L, 7L, 14L, 15L});
+        createTestApplicant("정데브옵스", "devops@example.com", "광주", 5L, 3L, new Long[]{25L, 26L, 27L, 28L});
+        createTestApplicant("한데이터", "data@example.com", "대전", 6L, 4L, new Long[]{13L, 20L, 21L, 22L});
 
-        System.out.println("✅ 테스트 지원자 3명이 생성되었습니다.");
+        System.out.println("✅ 테스트 지원자 6명이 생성되었습니다.");
     }
 
     private void createTestApplicant(String username, String email, String location, Long positionId, Long experienceId, Long[] techStackIds) {
@@ -208,6 +220,78 @@ public class DataInitializer {
             System.out.println("지원자 " + username + " 생성 완료 (ID: " + savedApplicant.getId() + ", 기술스택: " + applicantTechs.size() + "개)");
         } else {
             System.out.println("지원자 " + username + " 생성 완료 (ID: " + savedApplicant.getId() + ", 기술스택: 0개)");
+        }
+    }
+
+    private void initTestInterviews() {
+        // 기존 면접 데이터가 있는지 확인
+        List<Interview> existingInterviews = interviewService.findAll();
+        if (!existingInterviews.isEmpty()) {
+            System.out.println("면접 데이터가 이미 존재합니다. 초기화를 건너뜁니다.");
+            return;
+        }
+
+        // 지원자들 조회
+        List<Applicant> applicants = applicantService.findAll();
+        if (applicants.isEmpty()) {
+            System.out.println("지원자 데이터가 없어 면접 데이터를 생성할 수 없습니다.");
+            return;
+        }
+
+        // 매니저 조회 (ID 0)
+        Manager manager = managerService.findById(0L).orElse(null);
+        if (manager == null) {
+            System.out.println("매니저가 없어 면접 데이터를 생성할 수 없습니다.");
+            return;
+        }
+
+        // 첫 번째 지원자와의 면접 생성 (프론트엔드 개발자)
+        if (applicants.size() >= 2) {
+            Applicant frontendApplicant = applicants.get(1); // "이프론트"
+            Interview interview = createTestInterview(frontendApplicant, manager);
+            createMockConversations(interview);
+            
+            // 면접 완료 처리 (지원자 상태도 COMPLETED로 변경됨)
+            interviewService.completeInterview(interview.getId());
+            
+            System.out.println("✅ 테스트 면접 1개가 생성되고 완료 처리되었습니다 (지원자: " + frontendApplicant.getUsername() + ")");
+        }
+    }
+
+    private Interview createTestInterview(Applicant applicant, Manager manager) {
+        Interview interview = new Interview();
+        interview.setApplicant(applicant);
+        interview.setManager(manager);
+        return interviewService.save(interview);
+    }
+
+    private void createMockConversations(Interview interview) {
+        // Mock 대화 데이터 배열
+        String[][] mockConversations = {
+            {"interviewer", "먼저 간단한 자기소개를 부탁드립니다."},
+            {"candidate", "안녕하세요. 저는 3년간 프론트엔드 개발을 해온 개발자입니다."},
+            {"interviewer", "네, 좋습니다. 주로 어떤 기술 스택을 사용해서 개발하셨나요?"},
+            {"candidate", "주로 React와 TypeScript를 사용해서 개발했고, 상태관리는 Redux와 Zustand를 경험했습니다."},
+            {"interviewer", "그렇군요. 그럼 가장 기억에 남는 프로젝트가 있다면 소개해 주실 수 있나요?"},
+            {"candidate", "E-commerce 플랫폼을 개발했는데, 특히 성능 최적화에 집중했습니다. 코드 스플리팅과 이미지 최적화로 로딩 시간을 50% 단축시켰습니다."},
+            {"interviewer", "인상적이네요. 그 과정에서 어려웠던 점은 무엇이었나요?"},
+            {"candidate", "초기에는 번들 사이즈가 너무 커서 로딩이 오래 걸렸는데, 분석 도구를 활용해서 불필요한 라이브러리를 제거하고 lazy loading을 적용했습니다."},
+            {"interviewer", "문제 해결 능력이 뛰어나시네요. 그럼 이제 본격적인 기술 면접을 시작해보겠습니다."},
+            {"candidate", "네, 준비되었습니다."}
+        };
+
+        // 대화 생성
+        Applicant applicant = interview.getApplicant();
+        for (String[] conversation : mockConversations) {
+            String speaker = conversation[0];
+            String content = conversation[1];
+            Boolean isManager = "interviewer".equals(speaker);
+            
+            Conversation conv = new Conversation();
+            conv.setApplicant(applicant);
+            conv.setContent(content);
+            conv.setIsManager(isManager);
+            conversationService.save(conv);
         }
     }
 } 

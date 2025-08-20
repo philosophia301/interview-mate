@@ -15,8 +15,8 @@ public class Conversation {
     private Boolean isManager;
 
     @ManyToOne
-    @JoinColumn(name = "interview_id", nullable = false)
-    private Interview interview;
+    @JoinColumn(name = "applicant_id", nullable = false)
+    private Applicant applicant;
 
     // Getters and Setters
     public Long getId() {
@@ -43,11 +43,11 @@ public class Conversation {
         this.isManager = isManager;
     }
 
-    public Interview getInterview() {
-        return interview;
+    public Applicant getApplicant() {
+        return applicant;
     }
 
-    public void setInterview(Interview interview) {
-        this.interview = interview;
+    public void setApplicant(Applicant applicant) {
+        this.applicant = applicant;
     }
 }

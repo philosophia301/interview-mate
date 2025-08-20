@@ -1,41 +1,38 @@
-from typing import List, Literal
-
 import uvicorn
 from fastapi import FastAPI
-from pydantic import BaseModel
+from fastapi.middleware.cors import CORSMiddleware
 
+from models import GenerateRequest
 from question_generator import QuestionGenerator
 
 app = FastAPI()
 
+# CORS 설정
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],  # 프론트엔드 주소
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
-class Message(BaseModel):
-    speaker: Literal["candidate", "interviewer"]  # "candidate" 또는 "interviewer"
-    content: str
 
-
-class ConversationLog(BaseModel):
-    messages: List[Message]
-
-
-@app.post("/conversation")
-async def process_conversation(conversation: ConversationLog):
-    """
-    대화 로그를 받아서 처리하는 endpoint
-    추후 LLM을 통해 인터뷰 질문을 생성할 예정
-    """
-    print(f"받은 대화 개수: {len(conversation.messages)}")
-    for i, msg in enumerate(conversation.messages):
-        print(f"{i+1}. {msg.speaker}: {msg.content}")
-
+@app.post("/generate")
+async def generate_questions(request: GenerateRequest):
     question_generator = QuestionGenerator()
-    questions = question_generator.generate_questions(conversation.messages)
-    print(questions)
+    result = question_generator.generate_questions(request.messages, request.questions)
+
+    # 질문들에 ID 할당
+    questions_with_id = []
+    for i, q in enumerate(result.questions, 1):
+        question_dict = q.model_dump() if hasattr(q, "model_dump") else q
+        question_dict["id"] = str(i)
+        questions_with_id.append(question_dict)
 
     return {
         "status": "OK",
-        "message_count": len(conversation.messages),
-        "questions": questions,
+        "questions": questions_with_id,
+        "analysis": result.analysis,
     }
 
 

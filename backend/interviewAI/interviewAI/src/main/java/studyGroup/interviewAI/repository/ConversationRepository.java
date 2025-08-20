@@ -6,6 +6,6 @@ import studyGroup.interviewAI.entity.Conversation;
 import java.util.List;
 
 public interface ConversationRepository extends JpaRepository<Conversation, Long> {
-    // 특정 면접의 대화 조회
-    List<Conversation> findByInterviewIdOrderById(Long interviewId);
+    // 특정 지원자의 대화 조회
+    List<Conversation> findByApplicantIdOrderById(Long applicantId);
 } 

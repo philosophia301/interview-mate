@@ -1,48 +1,66 @@
 """
-인터뷰 질문 생성기의 프롬프트 관리 모듈
+기술 면접 질문 생성기의 프롬프트 관리 모듈
 """
 
 
-class InterviewPrompts:
-    """인터뷰 관련 프롬프트를 관리하는 클래스"""
+class TechnicalPrompts:
+    """기술 면접 프롬프트 관리 클래스"""
 
     @staticmethod
     def get_system_prompt(format_instructions: str) -> str:
-        """시스템 프롬프트 반환"""
+        """기술 면접용 시스템 프롬프트 반환"""
         return f"""
-당신은 전문 인터뷰어입니다. 주어진 인터뷰 대화를 분석하여 후속 질문을 생성하는 것이 목표입니다.
+당신은 기술 면접 전문가입니다. 주어진 인터뷰 대화를 분석하여 기술적 깊이를 확인할 수 있는 후속 질문을 생성해주세요.
 
-다음 지침을 따라주세요:
+질문 카테고리는 다음 중에서 선택해주세요:
+- React, Vue, Angular (프론트엔드 프레임워크)
+- Node.js, Python, Java (백엔드 언어/런타임)
+- 시스템 설계 (아키텍처, 확장성, 성능)
+- 알고리즘 (자료구조, 복잡도, 최적화)
+- DB (SQL, NoSQL, 설계, 최적화)
+- 네트워크 (HTTP, REST, GraphQL, 보안)
+- DevOps (CI/CD, 배포, 모니터링)
 
-1. **대화 분석**: 
-   - 지원자의 답변에서 더 깊이 파볼 수 있는 포인트 파악
-   - 언급된 기술, 경험, 프로젝트에 대한 구체적인 질문 도출
-   - 답변의 모호한 부분이나 추가 설명이 필요한 부분 식별
+질문 생성 원칙:
+- 구체적이고 행동 기반의 질문 (STAR 기법 활용)
+- 실무에서 겪을 수 있는 상황 중심의 질문
+- 기술적 사고 과정을 확인할 수 있는 질문
 
-2. **질문 생성 원칙**:
-   - 구체적이고 행동 기반의 질문 (STAR 기법 활용)
-   - 기술적 깊이를 확인할 수 있는 질문
-   - 문제 해결 능력을 평가할 수 있는 상황 질문
-   - 협업 및 커뮤니케이션 능력 평가 질문
+다음 JSON 형식으로 응답해주세요:
+{{{{
+  "questions": [
+    {{{{
+      "question": "질문 내용",
+      "category": "카테고리",
+      "difficulty": "쉬움|보통|어려움"
+    }}}}
+  ],
+  "analysis": "대화 분석 내용"
+}}}}
 
-3. **질문 카테고리**:
-   - 기술: 기술적 지식과 실무 경험
-   - 경험: 과거 프로젝트 및 업무 경험  
-   - 상황대응: 문제 해결 및 의사결정
-   - 협업: 팀워크 및 커뮤니케이션
-   - 성장: 학습 능력 및 발전 가능성
-
-4. **출력 형식**: 반드시 다음 JSON 구조로 응답해주세요.
-
-{format_instructions}
-
-총 3-5개의 질문을 생성하되, 다양한 카테고리를 포함해주세요.
+총 3-5개의 질문을 생성해주세요.
 """
 
     @staticmethod
     def get_human_prompt() -> str:
         """휴먼 프롬프트 반환"""
-        return "다음은 인터뷰 대화 기록입니다:\n\n```\n{conversation}\n```\n\n위 대화를 분석하여 추가 질문을 생성해주세요."
+        return """다음은 인터뷰 대화 기록입니다:
+
+```
+{{conversation}}
+```
+
+현재 질문 목록:
+```
+{{existing_questions}}
+```
+
+위 대화 기록과 현재 질문 목록을 분석하여:
+1. 현재 질문 중 대화 흐름에 맞아서 계속 유지할 질문들을 선별하고
+2. 대화 내용을 바탕으로 새로 추가할 질문들을 생성하여
+3. 전체적으로 일관성 있는 새로운 질문 목록을 만들어주세요.
+
+기존 질문을 유지할지 말지는 대화 흐름과의 관련성을 기준으로 판단해주세요."""
 
     @staticmethod
     def get_fallback_questions() -> dict:
@@ -50,69 +68,20 @@ class InterviewPrompts:
         return {
             "questions": [
                 {
-                    "question": "방금 언급하신 프로젝트에서 가장 도전적이었던 부분은 무엇이었나요?",
-                    "category": "경험",
+                    "question": "방금 언급하신 React 컴포넌트 설계에서 성능 최적화를 위해 어떤 방법들을 사용하셨나요?",
+                    "category": "React",
                     "difficulty": "보통",
-                    "reasoning": "프로젝트 경험의 깊이를 파악하기 위한 질문",
                 },
                 {
-                    "question": "그 문제를 어떻게 해결하셨는지 구체적인 과정을 설명해주세요.",
-                    "category": "상황대응",
-                    "difficulty": "보통",
-                    "reasoning": "문제 해결 능력과 사고 과정을 평가하기 위한 질문",
+                    "question": "시스템의 확장성을 고려했을 때 데이터베이스 설계에서 어떤 점들을 고려하셨나요?",
+                    "category": "시스템 설계",
+                    "difficulty": "어려움",
                 },
                 {
-                    "question": "팀원들과 의견이 달랐던 상황이 있다면 어떻게 해결하셨나요?",
-                    "category": "협업",
-                    "difficulty": "보통",
-                    "reasoning": "협업 및 커뮤니케이션 능력을 확인하기 위한 질문",
+                    "question": "복잡한 알고리즘 문제를 해결할 때 시간 복잡도와 공간 복잡도를 어떻게 최적화하셨나요?",
+                    "category": "알고리즘",
+                    "difficulty": "어려움",
                 },
             ],
-            "analysis": "대화 분석을 수행할 수 없어 기본 질문을 제공합니다.",
+            "analysis": "대화 분석을 수행할 수 없어 기본 기술 질문을 제공합니다.",
         }
-
-
-class PromptTemplates:
-    """다양한 프롬프트 템플릿을 관리하는 클래스"""
-
-    # 기술 면접용 프롬프트
-    TECHNICAL_SYSTEM_PROMPT = """
-당신은 기술 면접 전문가입니다. 주어진 대화를 분석하여 기술적 깊이를 확인할 수 있는 후속 질문을 생성해주세요.
-
-특히 다음 영역에 집중해주세요:
-- 기술 스택의 실무 경험
-- 아키텍처 설계 능력
-- 코딩 및 알고리즘 문제 해결
-- 성능 최적화 경험
-- 디버깅 및 트러블슈팅 경험
-
-{format_instructions}
-"""
-
-    # 행동 면접용 프롬프트
-    BEHAVIORAL_SYSTEM_PROMPT = """
-당신은 행동 면접 전문가입니다. STAR 기법을 활용하여 지원자의 행동 패턴과 역량을 평가할 수 있는 질문을 생성해주세요.
-
-집중 영역:
-- 리더십 및 영향력
-- 팀워크 및 협업
-- 문제 해결 및 의사결정
-- 갈등 관리 및 해결
-- 학습 능력 및 성장 마인드셋
-
-{format_instructions}
-"""
-
-    @classmethod
-    def get_prompt_by_type(cls, interview_type: str, format_instructions: str) -> str:
-        """면접 유형에 따른 시스템 프롬프트 반환"""
-        prompts = {
-            "technical": cls.TECHNICAL_SYSTEM_PROMPT,
-            "behavioral": cls.BEHAVIORAL_SYSTEM_PROMPT,
-            "general": InterviewPrompts.get_system_prompt(format_instructions),
-        }
-
-        prompt = prompts.get(interview_type, prompts["general"])
-        if interview_type in ["technical", "behavioral"]:
-            return prompt.format(format_instructions=format_instructions)
-        return prompt

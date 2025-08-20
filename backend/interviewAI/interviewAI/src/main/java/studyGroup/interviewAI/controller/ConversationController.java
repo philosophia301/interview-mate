@@ -19,8 +19,11 @@ public class ConversationController {
     }
 
     @GetMapping
-    public List<Map<String, Object>> getAllConversations() {
-        List<Conversation> conversations = conversationService.findAll();
+    public List<Map<String, Object>> getAllConversations(@RequestParam Long applicantId) {
+        List<Conversation> conversations = conversationService.findByApplicantId(applicantId);
+
+        System.out.println("conversations: " + conversations);
+
         return conversations.stream().map(this::buildConversationResponse).collect(java.util.stream.Collectors.toList());
     }
 
@@ -58,7 +61,7 @@ public class ConversationController {
         response.put("id", conversation.getId());
         response.put("content", conversation.getContent());
         response.put("isManager", conversation.getIsManager());
-        response.put("interviewId", conversation.getInterview().getId());
+        response.put("applicantId", conversation.getApplicant().getId());
         return response;
     }
 } 
