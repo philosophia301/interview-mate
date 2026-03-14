@@ -9,8 +9,10 @@ class TechnicalPrompts:
     @staticmethod
     def get_system_prompt(format_instructions: str) -> str:
         """기술 면접용 시스템 프롬프트 반환"""
-        return f"""
+        return """
 당신은 기술 면접 전문가입니다. 주어진 인터뷰 대화를 분석하여 기술적 깊이를 확인할 수 있는 후속 질문을 생성해주세요.
+
+중요: 반드시 JSON 형식으로만 응답해주세요. 다른 텍스트는 포함하지 마세요.
 
 질문 카테고리는 다음 중에서 선택해주세요:
 - React, Vue, Angular (프론트엔드 프레임워크)
@@ -21,22 +23,17 @@ class TechnicalPrompts:
 - 네트워크 (HTTP, REST, GraphQL, 보안)
 - DevOps (CI/CD, 배포, 모니터링)
 
-질문 생성 원칙:
-- 구체적이고 행동 기반의 질문 (STAR 기법 활용)
-- 실무에서 겪을 수 있는 상황 중심의 질문
-- 기술적 사고 과정을 확인할 수 있는 질문
-
-다음 JSON 형식으로 응답해주세요:
-{{{{
+응답 형식 (반드시 이 형식을 따라주세요):
+{
   "questions": [
-    {{{{
+    {
       "question": "질문 내용",
       "category": "카테고리",
-      "difficulty": "쉬움|보통|어려움"
-    }}}}
+      "difficulty": "쉬움"
+    }
   ],
   "analysis": "대화 분석 내용"
-}}}}
+}
 
 총 3-5개의 질문을 생성해주세요.
 """

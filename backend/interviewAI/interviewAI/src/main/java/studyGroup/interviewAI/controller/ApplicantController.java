@@ -29,12 +29,6 @@ public class ApplicantController {
         this.fileUploadService = fileUploadService;
     }
 
-    @GetMapping
-    public List<Map<String, Object>> getAllApplicants() {
-        List<Applicant> applicants = applicantService.findAll();
-        return applicants.stream().map(this::buildApplicantResponse).collect(java.util.stream.Collectors.toList());
-    }
-
     @GetMapping("/{id}")
     public Map<String, Object> getApplicant(@PathVariable Long id) {
         Optional<Applicant> applicantOpt = applicantService.findById(id);
@@ -165,6 +159,13 @@ public class ApplicantController {
         // 저장 후 모든 관계를 포함하여 다시 조회
         Optional<Applicant> fullApplicant = applicantService.findById(savedApplicant.getId());
         return buildApplicantResponse(fullApplicant.orElse(savedApplicant));
+    }
+
+    @GetMapping
+    public List<Map<String, Object>> getAllApplicants() {
+        return applicantService.findAll().stream()
+                .map(this::buildApplicantResponse)
+                .collect(java.util.stream.Collectors.toList());
     }
 
     @DeleteMapping("/{id}")

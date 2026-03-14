@@ -15,7 +15,9 @@ load_dotenv()
 
 class QuestionGenerator:
     def __init__(self, model_name: str = "gpt-4o-mini"):
-        self.llm = ChatOpenAI(model=model_name)
+        self.llm = ChatOpenAI(
+            model=model_name, model_kwargs={"response_format": {"type": "json_object"}}
+        )
 
         system_prompt = TechnicalPrompts.get_system_prompt("")
 
@@ -43,17 +45,59 @@ class QuestionGenerator:
             )
 
             # JSON 응답 파싱
-            result_dict = json.loads(response.content)
-            return QuestionGenerationResult(**result_dict)
+            content = response.content.strip()
+            print(f"LLM 응답 내용: '{content}'")  # 디버깅용
+
+            if not content:
+                print("LLM 응답이 비어있습니다.")
+                raise ValueError("LLM 응답이 비어있습니다.")
+
+            # JSON 추출 시도 (마크다운 코드 블록이 있을 경우 처리)
+            if "```json" in content:
+                start = content.find("```json") + 7
+                end = content.find("```", start)
+                if end != -1:
+                    content = content[start:end].strip()
+            elif "```" in content:
+                start = content.find("```") + 3
+                end = content.find("```", start)
+                if end != -1:
+                    content = content[start:end].strip()
+
+            print(f"파싱할 JSON 내용: '{content}'")  # 디버깅용
+
+            try:
+                result_dict = json.loads(content)
+                return QuestionGenerationResult(**result_dict)
+            except json.JSONDecodeError as je:
+                print(f"JSON 파싱 실패: {je}")
+                print(f"파싱 시도한 내용: {repr(content)}")
+                raise
         except Exception as e:
             print(f"질문 생성 중 오류 발생: {e}")
-            fallback_data = TechnicalPrompts.get_fallback_questions()
-            new_questions = fallback_data.get("questions", [])
-            all_questions = new_questions + [q.model_dump() for q in question_log]
+            print(f"오류 타입: {type(e).__name__}")
 
-            return QuestionGenerationResult(
-                questions=all_questions, analysis=fallback_data.get("analysis", "")
-            )
+            # 더 안전한 fallback 처리
+            try:
+                fallback_data = TechnicalPrompts.get_fallback_questions()
+                new_questions = fallback_data.get("questions", [])
+                existing_questions_converted = [q.model_dump() for q in question_log]
+                all_questions = new_questions + existing_questions_converted
+
+                return QuestionGenerationResult(
+                    questions=all_questions,
+                    analysis=fallback_data.get(
+                        "analysis",
+                        "질문 생성 중 오류가 발생하여 기본 질문을 제공합니다.",
+                    ),
+                )
+            except Exception as fallback_error:
+                print(f"Fallback 처리 중 오류: {fallback_error}")
+                # 최소한의 응답
+                return QuestionGenerationResult(
+                    questions=[],
+                    analysis="질문 생성 서비스에 일시적인 문제가 발생했습니다.",
+                )
 
     def _format_conversation(self, messages: List[Message]) -> str:
         """대화 메시지를 텍스트로 포맷팅"""
